@@ -172,9 +172,8 @@ async function submit(){
     <div v-if="entityContext.name" class="entity-context" aria-label="Selected engineering entity">
       <strong>{{props.domain === 'assetinventory' ? 'Selected asset' : 'Selected product'}}: {{entityContext.name}}</strong>
       <span v-if="entityContext.details.length">{{entityContext.details.join('  ·  ')}}</span>
-      <span class="entity-id">{{title}}</span>
     </div>
-    <p class="aas-editor-note">Changes are prepared as native AAS Submodel Elements and submitted to SELiRA. The repository is not modified directly by this editor.</p>
+    <p class="aas-editor-note">Proposed AAS changes are checked by SELiRA before repository commitment.</p>
     <p v-if="loading" role="status">Resolving native AAS element…</p>
     <p v-if="error" class="catalog-disclaimer" role="alert">{{error}}</p>
     <template v-if="!loading&&elements.length">
@@ -191,34 +190,32 @@ async function submit(){
     </template>
     <div v-if="result" class="aas-editor-result" :class="result.decision.toLowerCase()" role="status" aria-live="polite">
       <strong class="result-heading">{{result.decision}}</strong>
-      <span>{{result.committed?'The proposed AAS change passed governance and was committed to the repository.':'The proposed AAS change was not committed. The existing repository data remains unchanged.'}}</span>
+      <span class="result-summary">{{result.committed?'Committed to the AAS repository.':'Not committed — the existing repository remains unchanged.'}}</span>
       <div v-for="contract in result.evaluated_contracts" :key="contract.contract_id" class="contract-explanation">
         <div class="contract-title">
           <strong>{{contractTitle(contract.contract_id)}}</strong>
           <span class="contract-verdict" :class="contract.verdict.toLowerCase()">{{contract.verdict==='F'?'Failed':contract.verdict==='V'?'Passed':contract.verdict==='U'?'Uncertain':'Not applicable'}}</span>
         </div>
         <p>{{contractExplanation(contract.contract_id,contract.verdict)}}</p>
-        <small>Contract reference: {{contract.contract_id}}</small>
       </div>
-      <small>Request {{result.message_id}} · repository version {{result.repository_version}}</small>
     </div>
   </section>
 </template>
 
 <style scoped>
 .aas-editor{
-  margin-top:12px;padding:12px 14px;border:1px solid #34758a;border-radius:10px;
+  margin-top:8px;padding:9px 11px;border:1px solid #34758a;border-radius:10px;
   background:linear-gradient(145deg,#102b3b 0%,#102238 58%,#13263d 100%)!important;
-  color:#e5f3fb!important;display:grid;gap:9px;
+  color:#e5f3fb!important;display:grid;gap:6px;
   box-shadow:inset 0 1px 0 rgba(103,232,249,.08),0 8px 20px rgba(2,8,23,.16)
 }
 .aas-editor-heading{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .aas-editor-heading h3{display:flex;align-items:center;gap:7px;margin:0;font-size:.96rem;color:#f0f8ff}
 .aas-editor-heading h3 svg{color:#67e8f9}
-.aas-editor-heading p,.aas-editor-note{margin:2px 0 0;color:#b7ccdc;font-size:.78rem;line-height:1.35}
-.entity-context{display:grid;gap:3px;padding:8px 10px;border:1px solid #31576d;border-radius:7px;background:#0c192a;color:#e5f3fb;font-size:.78rem}.entity-context>span{color:#b7ccdc;line-height:1.35}.entity-context .entity-id{font-size:.7rem;overflow-wrap:anywhere;color:#8faec2}.aas-editor-field{display:grid;gap:5px;font-size:.8rem;font-weight:600;color:#dcecf7}
+.aas-editor-heading p,.aas-editor-note{margin:1px 0 0;color:#b7ccdc;font-size:.72rem;line-height:1.25}
+.entity-context{display:grid;gap:3px;padding:6px 9px;border:1px solid #31576d;border-radius:7px;background:#0c192a;color:#e5f3fb;font-size:.78rem}.entity-context>span{color:#b7ccdc;line-height:1.35}.entity-context .entity-id{font-size:.7rem;overflow-wrap:anywhere;color:#8faec2}.aas-editor-field{display:grid;gap:3px;font-size:.76rem;font-weight:600;color:#dcecf7}
 .aas-editor-field input,.aas-editor-field select{
-  width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #42647b;
+  width:100%;box-sizing:border-box;padding:6px 9px;border:1px solid #42647b;
   border-radius:7px;background:#0c192a!important;color:#eaf4ff!important;
   color-scheme:dark;font:inherit
 }
@@ -227,15 +224,15 @@ async function submit(){
 }
 .aas-editor-field input:disabled,.aas-editor-field select:disabled{opacity:.65;cursor:not-allowed}
 .aas-editor-meta{display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;color:#b7ccdc;font-size:.72rem}
-.aas-editor-result{display:grid;gap:6px;padding:10px 12px;border:1px solid #31576d;border-radius:8px;background:#0c192a;color:#e5f3fb}
+ .aas-editor-result{display:grid;gap:4px;padding:8px 10px;border:1px solid #31576d;border-radius:8px;background:#0c192a;color:#e5f3fb}
 .aas-editor-result.accepted{border-left:3px solid #22c55e}
 .aas-editor-result.rejected{border-left:3px solid #ef4444}
 .aas-editor-result.deferred{border-left:3px solid #f59e0b}
 .aas-editor-result small{overflow-wrap:anywhere;color:#b7ccdc}
-.result-heading{font-size:.92rem}
-.contract-explanation{display:grid;gap:4px;padding:8px;border:1px solid #31576d;border-radius:7px;background:#102b3b}
+.result-heading{font-size:.86rem}.result-summary{font-size:.82rem;line-height:1.25}
+.contract-explanation{display:grid;gap:3px;padding:6px 8px;border:1px solid #31576d;border-radius:7px;background:#102b3b}
 .contract-title{display:flex;justify-content:space-between;align-items:center;gap:10px}
-.contract-explanation p{margin:0;color:#d5e6f2;line-height:1.35;font-size:.78rem}
+.contract-explanation p{margin:0;color:#d5e6f2;line-height:1.25;font-size:.72rem}
 .contract-verdict{font-size:.7rem;font-weight:700;text-transform:uppercase}
 .contract-verdict.f{color:#fca5a5}.contract-verdict.v{color:#86efac}.contract-verdict.u{color:#fcd34d}.contract-verdict.na{color:#cbd5e1}
 .aas-editor :deep(.secondary){background:#15384a;color:#e5f3fb;border-color:#34758a}
