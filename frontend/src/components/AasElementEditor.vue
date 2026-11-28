@@ -115,7 +115,7 @@ function contractTitle(id:string):string {
 }
 function contractExplanation(id:string, verdict:string):string {
   if(id==='SC_01' && verdict==='F') {
-    return 'The candidate asset must reference exactly one product in the Product Catalog. Its ProductIdentifier must match the ProductIdentifier of that product. The proposed candidate did not satisfy this requirement. Select or enter the canonical ProductIdentifier of an existing product, then submit the change again.'
+    return 'The asset must reference exactly one Product Catalog entry with the same ProductIdentifier. This value did not match. Enter the ProductIdentifier of an existing product and submit again.'
   }
   if(verdict==='F') return 'This integrity contract reported a violation. The change was not committed.'
   if(verdict==='U') return 'The contract could not be evaluated conclusively with the available information.'
@@ -187,18 +187,18 @@ async function submit(){
 
 <style scoped>
 .aas-editor{
-  margin-top:18px;padding:18px;border:1px solid #34758a;border-radius:12px;
+  margin-top:12px;padding:12px 14px;border:1px solid #34758a;border-radius:10px;
   background:linear-gradient(145deg,#102b3b 0%,#102238 58%,#13263d 100%)!important;
-  color:#e5f3fb!important;display:grid;gap:14px;
-  box-shadow:inset 0 1px 0 rgba(103,232,249,.08),0 12px 30px rgba(2,8,23,.18)
+  color:#e5f3fb!important;display:grid;gap:9px;
+  box-shadow:inset 0 1px 0 rgba(103,232,249,.08),0 8px 20px rgba(2,8,23,.16)
 }
-.aas-editor-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
-.aas-editor-heading h3{display:flex;align-items:center;gap:8px;margin:0;font-size:1rem;color:#f0f8ff}
+.aas-editor-heading{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.aas-editor-heading h3{display:flex;align-items:center;gap:7px;margin:0;font-size:.96rem;color:#f0f8ff}
 .aas-editor-heading h3 svg{color:#67e8f9}
-.aas-editor-heading p,.aas-editor-note{margin:4px 0 0;color:#b7ccdc;font-size:.84rem}
-.aas-editor-field{display:grid;gap:7px;font-size:.86rem;font-weight:600;color:#dcecf7}
+.aas-editor-heading p,.aas-editor-note{margin:2px 0 0;color:#b7ccdc;font-size:.78rem;line-height:1.35}
+.aas-editor-field{display:grid;gap:5px;font-size:.8rem;font-weight:600;color:#dcecf7}
 .aas-editor-field input,.aas-editor-field select{
-  width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid #42647b;
+  width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #42647b;
   border-radius:7px;background:#0c192a!important;color:#eaf4ff!important;
   color-scheme:dark;font:inherit
 }
@@ -206,19 +206,19 @@ async function submit(){
   outline:2px solid #47c7c3;outline-offset:1px;border-color:#47c7c3
 }
 .aas-editor-field input:disabled,.aas-editor-field select:disabled{opacity:.65;cursor:not-allowed}
-.aas-editor-meta{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;color:#b7ccdc;font-size:.78rem}
-.aas-editor-result{display:grid;gap:9px;padding:14px;border:1px solid #31576d;border-radius:8px;background:#0c192a;color:#e5f3fb}
+.aas-editor-meta{display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;color:#b7ccdc;font-size:.72rem}
+.aas-editor-result{display:grid;gap:6px;padding:10px 12px;border:1px solid #31576d;border-radius:8px;background:#0c192a;color:#e5f3fb}
 .aas-editor-result.accepted{border-left:3px solid #22c55e}
 .aas-editor-result.rejected{border-left:3px solid #ef4444}
 .aas-editor-result.deferred{border-left:3px solid #f59e0b}
 .aas-editor-result small{overflow-wrap:anywhere;color:#b7ccdc}
-.result-heading{font-size:1rem}
-.contract-explanation{display:grid;gap:6px;padding:10px;border:1px solid #31576d;border-radius:7px;background:#102b3b}
+.result-heading{font-size:.92rem}
+.contract-explanation{display:grid;gap:4px;padding:8px;border:1px solid #31576d;border-radius:7px;background:#102b3b}
 .contract-title{display:flex;justify-content:space-between;align-items:center;gap:10px}
-.contract-explanation p{margin:0;color:#d5e6f2;line-height:1.5;font-size:.88rem}
-.contract-verdict{font-size:.76rem;font-weight:700;text-transform:uppercase}
+.contract-explanation p{margin:0;color:#d5e6f2;line-height:1.35;font-size:.78rem}
+.contract-verdict{font-size:.7rem;font-weight:700;text-transform:uppercase}
 .contract-verdict.f{color:#fca5a5}.contract-verdict.v{color:#86efac}.contract-verdict.u{color:#fcd34d}.contract-verdict.na{color:#cbd5e1}
 .aas-editor :deep(.secondary){background:#15384a;color:#e5f3fb;border-color:#34758a}
 .aas-editor :deep(.primary){background:#47c7c3;color:#05202c;border-color:#47c7c3}
-@media(max-width:640px){.aas-editor{padding:14px}.aas-editor-heading{align-items:flex-start;flex-direction:column}}
+@media(max-width:640px){.aas-editor{padding:11px}.aas-editor-heading{align-items:flex-start;flex-direction:row}.aas-editor-heading :deep(button){padding:7px 9px}}
 </style>
