@@ -67,27 +67,34 @@ async function refresh(clearResult = true){
     const template=payload.templates?.[document.id]
     if(!template)throw new Error('The registered Submodel template is unavailable; editing is disabled.')
     const templatePrefix=rootCollection.value+'.'+(props.domain==='assetinventory'?'Asset':'Product')+'.'
-    const allowed=new Map(propertyMap(template.submodelElements||[],'')
-      .filter(item=>item.path.startsWith(templatePrefix) && item.element.modelType==='Property')
-      .map(item=>[item.path.slice(templatePrefix.length),item.element]))
-    collectionPath.value=rootCollection.value+'.'+record.idShort
-    const existing=propertyMap((record.value||[]) as AasElement[],collectionPath.value)
-    const existingByRelative=new Map(existing.map(item=>[
-      item.path.slice(collectionPath.value.length+1),item
-    ]))
+    const allowed = new Map<string, AasElement>(
+      propertyMap(template.submodelElements || [], '')
+        .filter(item => item.path.startsWith(templatePrefix) && item.element.modelType === 'Property')
+        .map(item => [item.path.slice(templatePrefix.length), item.element] as [string, AasElement])
+    )
+    collectionPath.value = rootCollection.value + '.' + record.idShort
+    const existing = propertyMap((record.value || []) as AasElement[], collectionPath.value)
+    const existingByRelative = new Map<string, {path: string; element: AasElement}>(
+      existing.map(item => [
+        item.path.slice(collectionPath.value.length + 1), item
+      ] as [string, {path: string; element: AasElement}])
+    )
     // Offer template-defined properties whether present (UPDATE) or absent (CREATE).
-    elements.value=[...allowed.entries()].flatMap(([relative,definition])=>{
-      const current=existingByRelative.get(relative)
-      if(current){
-        if(current.element.modelType!=='Property' || current.element.valueType!==definition.valueType)return []
-        return [{path:current.path,element:current.element,operation:'UPDATE' as const}]
+    const available: {path: string; element: AasElement; operation: 'CREATE' | 'UPDATE'}[] = []
+    for (const [relative, definition] of allowed.entries()) {
+      const current = existingByRelative.get(relative)
+      if (current) {
+        if (current.element.modelType !== 'Property' || current.element.valueType !== definition.valueType) continue
+        available.push({path: current.path, element: current.element, operation: 'UPDATE'})
+      } else {
+        available.push({
+          path: collectionPath.value + '.' + relative,
+          element: {...definition, value: ''},
+          operation: 'CREATE'
+        })
       }
-      return [{
-        path:collectionPath.value+'.'+relative,
-        element:{...definition,value:''},
-        operation:'CREATE' as const
-      }]
-    }).sort((a,b)=>a.path.localeCompare(b.path))
+    }
+    elements.value = available.sort((a, b) => a.path.localeCompare(b.path))
     if(!elements.value.length)throw new Error('No Property elements conforming to the registered AAS template were found for this record')
     selectedPath.value=elements.value[0].path
     editedValue.value=String(elements.value[0].element.value??'')
