@@ -115,7 +115,7 @@ function contractTitle(id:string):string {
 }
 function contractExplanation(id:string, verdict:string):string {
   if(id==='SC_01' && verdict==='F') {
-    return 'The candidate asset must reference exactly one product in the Product Catalog. Its ProductIdentifier must match the ProductIdentifier of that product. The proposed candidate did not satisfy this requirement.'
+    return 'The candidate asset must reference exactly one product in the Product Catalog. Its ProductIdentifier must match the ProductIdentifier of that product. The proposed candidate did not satisfy this requirement. Select or enter the canonical ProductIdentifier of an existing product, then submit the change again.'
   }
   if(verdict==='F') return 'This integrity contract reported a violation. The change was not committed.'
   if(verdict==='U') return 'The contract could not be evaluated conclusively with the available information.'
