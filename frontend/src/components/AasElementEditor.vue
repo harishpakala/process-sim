@@ -15,7 +15,7 @@ const props = defineProps<{
 const emit = defineEmits<{ (e:'committed'):void }>()
 const state = ref<GovernanceState|null>(null)
 const collectionPath = ref('')
-const elements = ref<{path:string;element:AasElement}[]>([])
+const elements = ref<{path:string;element:AasElement;operation:'CREATE'|'UPDATE'}[]>([])
 const selectedPath = ref('')
 const editedValue = ref('')
 const loading = ref(false)
@@ -68,17 +68,27 @@ async function refresh(clearResult = true){
     if(!template)throw new Error('The registered Submodel template is unavailable; editing is disabled.')
     const templatePrefix=rootCollection.value+'.'+(props.domain==='assetinventory'?'Asset':'Product')+'.'
     const allowed=new Map(propertyMap(template.submodelElements||[],'')
-      .filter(item=>item.path.startsWith(templatePrefix))
+      .filter(item=>item.path.startsWith(templatePrefix) && item.element.modelType==='Property')
       .map(item=>[item.path.slice(templatePrefix.length),item.element]))
     collectionPath.value=rootCollection.value+'.'+record.idShort
-    elements.value=propertyMap((record.value||[]) as AasElement[],collectionPath.value)
-      .filter(item=>{
-        const relative=item.path.slice(collectionPath.value.length+1)
-        const definition=allowed.get(relative)
-        return definition?.modelType==='Property' && item.element.modelType==='Property'
-          && definition.valueType===item.element.valueType
-      })
-    if(!elements.value.length)throw new Error('No existing Property elements conforming to the registered AAS template were found for this record')
+    const existing=propertyMap((record.value||[]) as AasElement[],collectionPath.value)
+    const existingByRelative=new Map(existing.map(item=>[
+      item.path.slice(collectionPath.value.length+1),item
+    ]))
+    // Offer template-defined properties whether present (UPDATE) or absent (CREATE).
+    elements.value=[...allowed.entries()].flatMap(([relative,definition])=>{
+      const current=existingByRelative.get(relative)
+      if(current){
+        if(current.element.modelType!=='Property' || current.element.valueType!==definition.valueType)return []
+        return [{path:current.path,element:current.element,operation:'UPDATE' as const}]
+      }
+      return [{
+        path:collectionPath.value+'.'+relative,
+        element:{...definition,value:''},
+        operation:'CREATE' as const
+      }]
+    }).sort((a,b)=>a.path.localeCompare(b.path))
+    if(!elements.value.length)throw new Error('No Property elements conforming to the registered AAS template were found for this record')
     selectedPath.value=elements.value[0].path
     editedValue.value=String(elements.value[0].element.value??'')
   }catch(e){error.value=e instanceof Error?e.message:String(e)}
@@ -96,13 +106,15 @@ async function submit(){
   submitting.value=true;error.value='';result.value=null
   try{
     const original=selectedElement.value
+    const selected=elements.value.find(x=>x.path===selectedPath.value)
+    if(!selected)throw new Error('Selected template property is no longer available')
     const payload={...original,value:editedValue.value}
     const response=await fetch('/api/governance/change',{
       method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({
         header:{message_id:crypto.randomUUID(),source:'TEP-NEXUS-Explorer',message_type:'InformationChangeProposed'},
         domain:{name:props.domain,submodel_id:(state.value.documents.find(d=>d.idShort===(props.domain==='assetinventory'?'AssetInventory':'TEP_ProductCatalog'))||{} as AasDocument).id},
-        operation:{type:'UPDATE',id_short_path:selectedPath.value,expected_version:state.value.version},
+        operation:{type:selected.operation,id_short_path:selectedPath.value,expected_version:state.value.version},
         payload
       })
     })
@@ -127,13 +139,13 @@ async function submit(){
     <template v-if="!loading&&elements.length">
       <label class="aas-editor-field">Engineering property
         <select v-model="selectedPath" :disabled="submitting">
-          <option v-for="item in elements" :key="item.path" :value="item.path">{{item.path.replace(collectionPath+'.','')}}</option>
+          <option v-for="item in elements" :key="item.path" :value="item.path">{{item.path.replace(collectionPath+'.','')}} · {{item.operation}}</option>
         </select>
       </label>
       <label class="aas-editor-field">Proposed value
         <input v-model="editedValue" :disabled="submitting" :type="selectedElement?.valueType==='xs:integer'||selectedElement?.valueType==='xs:double'||selectedElement?.valueType==='xs:float'?'number':'text'"/>
       </label>
-      <div class="aas-editor-meta"><span>Submodel version: {{state?.version}}</span><span>{{selectedElement?.modelType}} · {{selectedElement?.valueType||'unspecified'}}</span></div>
+      <div class="aas-editor-meta"><span>Submodel version: {{state?.version}}</span><span>{{elements.find(x=>x.path===selectedPath)?.operation}} · {{selectedElement?.modelType}} · {{selectedElement?.valueType||'unspecified'}}</span></div>
       <button class="primary" type="button" :disabled="submitting||loading||editedValue===String(selectedElement?.value??'')" @click="submit"><Send :size="14"/> {{submitting?'Submitting to SELiRA…':'Submit change for qualification'}}</button>
     </template>
     <div v-if="result" class="aas-editor-result" :class="result.decision.toLowerCase()">
