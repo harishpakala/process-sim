@@ -108,6 +108,20 @@ watch(selectedPath,path=>{
 watch(()=>[props.domain,props.title,...props.identityValues],()=>{void refresh()})
 onMounted(()=>{void refresh()})
 const selectedElement=computed(()=>elements.value.find(x=>x.path===selectedPath.value)?.element||null)
+
+function contractTitle(id:string):string {
+  if(id==='SC_01') return 'Asset-to-product reference integrity'
+  return id
+}
+function contractExplanation(id:string, verdict:string):string {
+  if(id==='SC_01' && verdict==='F') {
+    return 'The candidate asset must reference exactly one product in the Product Catalog. Its ProductIdentifier must match the ProductIdentifier of that product. The proposed candidate did not satisfy this requirement.'
+  }
+  if(verdict==='F') return 'This integrity contract reported a violation. The change was not committed.'
+  if(verdict==='U') return 'The contract could not be evaluated conclusively with the available information.'
+  if(verdict==='NA') return 'This contract was not applicable to the candidate change.'
+  return 'The candidate satisfies this integrity contract.'
+}
 async function submit(){
   if(!state.value||!selectedElement.value||submitting.value)return
   submitting.value=true;error.value='';result.value=null
@@ -155,11 +169,18 @@ async function submit(){
       <div class="aas-editor-meta"><span>Submodel version: {{state?.version}}</span><span>{{elements.find(x=>x.path===selectedPath)?.operation}} · {{selectedElement?.modelType}} · {{selectedElement?.valueType||'unspecified'}}</span></div>
       <button class="primary" type="button" :disabled="submitting||loading||editedValue===String(selectedElement?.value??'')" @click="submit"><Send :size="14"/> {{submitting?'Submitting to SELiRA…':'Submit change for qualification'}}</button>
     </template>
-    <div v-if="result" class="aas-editor-result" :class="result.decision.toLowerCase()">
-      <strong>{{result.decision}}</strong>
-      <span>{{result.committed?'AAS change committed.':'No repository commitment was confirmed.'}}</span>
-      <small>Message {{result.message_id}} · repository version {{result.repository_version}}</small>
-      <small v-for="contract in result.evaluated_contracts" :key="contract.contract_id">{{contract.contract_id}} · {{contract.verdict}}</small>
+    <div v-if="result" class="aas-editor-result" :class="result.decision.toLowerCase()" role="status" aria-live="polite">
+      <strong class="result-heading">{{result.decision}}</strong>
+      <span>{{result.committed?'The proposed AAS change passed governance and was committed to the repository.':'The proposed AAS change was not committed. The existing repository data remains unchanged.'}}</span>
+      <div v-for="contract in result.evaluated_contracts" :key="contract.contract_id" class="contract-explanation">
+        <div class="contract-title">
+          <strong>{{contractTitle(contract.contract_id)}}</strong>
+          <span class="contract-verdict" :class="contract.verdict.toLowerCase()">{{contract.verdict==='F'?'Failed':contract.verdict==='V'?'Passed':contract.verdict==='U'?'Uncertain':'Not applicable'}}</span>
+        </div>
+        <p>{{contractExplanation(contract.contract_id,contract.verdict)}}</p>
+        <small>Contract reference: {{contract.contract_id}}</small>
+      </div>
+      <small>Request {{result.message_id}} · repository version {{result.repository_version}}</small>
     </div>
   </section>
 </template>
@@ -186,11 +207,17 @@ async function submit(){
 }
 .aas-editor-field input:disabled,.aas-editor-field select:disabled{opacity:.65;cursor:not-allowed}
 .aas-editor-meta{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;color:#b7ccdc;font-size:.78rem}
-.aas-editor-result{display:grid;gap:5px;padding:12px;border:1px solid #31576d;border-radius:8px;background:#0c192a;color:#e5f3fb}
+.aas-editor-result{display:grid;gap:9px;padding:14px;border:1px solid #31576d;border-radius:8px;background:#0c192a;color:#e5f3fb}
 .aas-editor-result.accepted{border-left:3px solid #22c55e}
 .aas-editor-result.rejected{border-left:3px solid #ef4444}
 .aas-editor-result.deferred{border-left:3px solid #f59e0b}
 .aas-editor-result small{overflow-wrap:anywhere;color:#b7ccdc}
+.result-heading{font-size:1rem}
+.contract-explanation{display:grid;gap:6px;padding:10px;border:1px solid #31576d;border-radius:7px;background:#102b3b}
+.contract-title{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.contract-explanation p{margin:0;color:#d5e6f2;line-height:1.5;font-size:.88rem}
+.contract-verdict{font-size:.76rem;font-weight:700;text-transform:uppercase}
+.contract-verdict.f{color:#fca5a5}.contract-verdict.v{color:#86efac}.contract-verdict.u{color:#fcd34d}.contract-verdict.na{color:#cbd5e1}
 .aas-editor :deep(.secondary){background:#15384a;color:#e5f3fb;border-color:#34758a}
 .aas-editor :deep(.primary){background:#47c7c3;color:#05202c;border-color:#47c7c3}
 @media(max-width:640px){.aas-editor{padding:14px}.aas-editor-heading{align-items:flex-start;flex-direction:column}}
