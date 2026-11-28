@@ -15,6 +15,7 @@ const props = defineProps<{
 const emit = defineEmits<{ (e:'committed'):void }>()
 const state = ref<GovernanceState|null>(null)
 const collectionPath = ref('')
+const entityContext = ref<{name:string;details:string[]}>({name:'',details:[]})
 const elements = ref<{path:string;element:AasElement;operation:'CREATE'|'UPDATE'}[]>([])
 const selectedPath = ref('')
 const editedValue = ref('')
@@ -72,6 +73,20 @@ async function refresh(clearResult = true){
         .filter(item => item.path.startsWith(templatePrefix) && item.element.modelType === 'Property')
         .map(item => [item.path.slice(templatePrefix.length), item.element] as [string, AasElement])
     )
+    const recordProperties = new Map(
+      propertyMap([record], '').map(item => [item.element.idShort, String(item.element.value ?? '')])
+    )
+    const contextFields = props.domain === 'assetinventory'
+      ? ['EquipmentTag', 'AssetType', 'Location']
+      : ['PartNumber', 'Manufacturer', 'ProductType']
+    const contextName = recordProperties.get(props.domain === 'assetinventory' ? 'AssetName' : 'ProductName')
+      || record.idShort.replace(/_/g, ' ')
+    entityContext.value = {
+      name: contextName,
+      details: contextFields
+        .filter(key => recordProperties.get(key))
+        .map(key => key.replace(/([a-z])([A-Z])/g, '$1 $2') + ': ' + recordProperties.get(key))
+    }
     collectionPath.value = rootCollection.value + '.' + record.idShort
     const existing = propertyMap((record.value || []) as AasElement[], collectionPath.value)
     const existingByRelative = new Map<string, {path: string; element: AasElement}>(
@@ -151,8 +166,13 @@ async function submit(){
 <template>
   <section class="aas-editor">
     <div class="aas-editor-heading">
-      <div><h3><ShieldCheck :size="17"/> Propose an AAS change</h3><p>{{domainName}} · {{title}}</p></div>
+      <div><h3><ShieldCheck :size="17"/> Propose an AAS change</h3><p>{{domainName}}</p></div>
       <button class="secondary" type="button" :disabled="loading||submitting" @click="() => refresh()"><RefreshCw :size="14"/> Refresh</button>
+    </div>
+    <div v-if="entityContext.name" class="entity-context" aria-label="Selected engineering entity">
+      <strong>{{props.domain === 'assetinventory' ? 'Selected asset' : 'Selected product'}}: {{entityContext.name}}</strong>
+      <span v-if="entityContext.details.length">{{entityContext.details.join('  ·  ')}}</span>
+      <span class="entity-id">{{title}}</span>
     </div>
     <p class="aas-editor-note">Changes are prepared as native AAS Submodel Elements and submitted to SELiRA. The repository is not modified directly by this editor.</p>
     <p v-if="loading" role="status">Resolving native AAS element…</p>
@@ -196,7 +216,7 @@ async function submit(){
 .aas-editor-heading h3{display:flex;align-items:center;gap:7px;margin:0;font-size:.96rem;color:#f0f8ff}
 .aas-editor-heading h3 svg{color:#67e8f9}
 .aas-editor-heading p,.aas-editor-note{margin:2px 0 0;color:#b7ccdc;font-size:.78rem;line-height:1.35}
-.aas-editor-field{display:grid;gap:5px;font-size:.8rem;font-weight:600;color:#dcecf7}
+.entity-context{display:grid;gap:3px;padding:8px 10px;border:1px solid #31576d;border-radius:7px;background:#0c192a;color:#e5f3fb;font-size:.78rem}.entity-context>span{color:#b7ccdc;line-height:1.35}.entity-context .entity-id{font-size:.7rem;overflow-wrap:anywhere;color:#8faec2}.aas-editor-field{display:grid;gap:5px;font-size:.8rem;font-weight:600;color:#dcecf7}
 .aas-editor-field input,.aas-editor-field select{
   width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #42647b;
   border-radius:7px;background:#0c192a!important;color:#eaf4ff!important;
