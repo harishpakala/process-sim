@@ -16,9 +16,9 @@ import OpcuaConnectivity from './components/OpcuaConnectivity.vue'
 import MultiSignalReplay from './components/MultiSignalReplay.vue'
 import { Activity, Atom, BrainCircuit, ChevronDown, ChevronRight, CircuitBoard, Database, Factory, LayoutDashboard, Network, Package, Play, RotateCcw, Search, Settings2, ShieldCheck, Workflow } from 'lucide-vue-next'
 const sections = [
- {name:'ENGINEERING',items:['DEXPI Explorer','ECAD Explorer','Engineering BOM','Relationship Verification','Product Catalog']},
+ {name:'ENGINEERING',items:['DEXPI Explorer','ECAD Explorer','Engineering BOM','Relationship Verification','Asset Inventory','Product Catalog']},
  {name:'SIMULATION',items:['Simulation Control','Plant Monitor','Signal Explorer','Multi-Signal Replay','Faults & Disturbances','Experiments']},
- {name:'ERP',items:['Asset Inventory','Material Master','Supplier Master','Procurement','Stock Inventory','Maintenance','Cost Management']},
+ {name:'ERP',items:['Material Master','Supplier Master','Procurement','Stock Inventory','Maintenance','Cost Management']},
  {name:'SYSTEM & SEMANTICS',items:['Semantic Governance','Traceability','Data Quality','Semantic Models','OPC UA Connectivity','Reports','Settings']}
 ]
 const opened=ref<Record<string,boolean>>({'ENGINEERING':true,'SIMULATION':true,'ERP':false,'SYSTEM & SEMANTICS':false})
