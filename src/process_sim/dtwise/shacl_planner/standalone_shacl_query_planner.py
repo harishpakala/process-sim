@@ -20,6 +20,7 @@ from process_sim.dtwise.shacl_planner.grounding.subgraph import load_index, extr
 from process_sim.dtwise.experimental_shacl_candidates import prepare_candidates
 from process_sim.dtwise.experimental_shacl_qualified_candidates import qualify_candidates
 from process_sim.dtwise.experimental_shacl_ollama import ollama_select
+from process_sim.dtwise.shacl_planner.presentation_ablation import ablate_prompt
 from process_sim.dtwise.shacl_planner.semantic_candidates import semantic_candidates
 from process_sim.dtwise.shacl_planner.multi_domain.domain_resolution import (
     resolve_domain, resolve_domains, DomainResolutionError,
@@ -298,7 +299,7 @@ def _explicit_shacl_comparisons(question, candidates):
                     if c.get('kind') == 'property' and c.get('property_name')})
     comparisons = []
     op_pattern = '|'.join(re.escape(op) for op in sorted(operators, key=len, reverse=True))
-    literal = r'[A-Za-z0-9_][\w.-]*'
+    literal = r'[A-Za-z0-9_][\w.#-]*' #literal = r'[A-Za-z0-9_][\w.-]*'
     for name in names:
         pattern = (r'(?<!\w)' + re.escape(name) + r'(?!\w)\s*'
                    + r'(?P<op>' + op_pattern + r')\s+'
@@ -401,7 +402,7 @@ def _tokens(value):
     return tuple(collapsed)
 
 
-def _matches_schema_term(question, label):
+def _schema_term_spans(question, label):
     """Exact schema tokens; allow plural query for singular schema label only.
 
     In particular, 'connection points' must not match the schema concept
@@ -413,7 +414,7 @@ def _matches_schema_term(question, label):
     q = raw_tokens(question)
     l = raw_tokens(label)
     if not l:
-        return False
+        return []
     def equivalent(qword, lword):
         if qword == lword:
             return True
@@ -422,8 +423,27 @@ def _matches_schema_term(question, label):
         return (qword == lword+'s' or
                 (lword.endswith('y') and qword == lword[:-1]+'ies') or
                 (qword == lword+'es' and lword.endswith(('s','x','ch','sh'))))
-    return any(all(equivalent(q[i+j], word) for j,word in enumerate(l))
-               for i in range(len(q)-len(l)+1))
+    return [(i, i+len(l)) for i in range(len(q)-len(l)+1)
+            if all(equivalent(q[i+j], word) for j,word in enumerate(l))]
+
+
+def _matches_schema_term(question, label):
+    return bool(_schema_term_spans(question, label))
+
+
+def _maximal_shape_hits(question, shapes):
+    """Suppress shorter concept mentions contained in longer matched mentions.
+
+    Keep all shape URIs sharing a maximal span and separate explicit mentions.
+    """
+    matches = [(uri, start, end)
+               for uri, shape in shapes.items()
+               for label in shape.get('labels', [])
+               if 'shacl shape' not in label.casefold()
+               for start, end in _schema_term_spans(question, label)]
+    return {uri for uri, start, end in matches
+            if not any(a <= start and end <= b and (a < start or end < b)
+                       for _, a, b in matches)}
 
 
 def _explicit_output_property_names(question):
@@ -451,12 +471,8 @@ def _requested_projection_concepts(question, index, shape_hits):
 def _schema_anchors(index, question):
     """Identify explicit shape/property references, including simple plurals."""
     from process_sim.dtwise.shacl_planner.grounding.subgraph import _short
-    shape_hits = set()
+    shape_hits = _maximal_shape_hits(question, index.shapes)
     property_hits = {}
-    for uri, shape in index.shapes.items():
-        labels = [v for v in shape.get('labels', []) if 'shacl shape' not in v.casefold()]
-        if any(_matches_schema_term(question, v) for v in labels):
-            shape_hits.add(uri)
     for owner, props in index.properties.items():
         for prop in props:
             labels = [prop['name'], _short(prop['predicate']),
@@ -650,8 +666,39 @@ def requested_property_value_names(question, property_hits):
     return names
 
 
+def _hierarchical_property_matches(question, matches, registry, shapes, shape_hits):
+    """Keep paths covering every maximal explicit concept mention.
+
+    Restrict to simple single-property requests; coordination and mixed
+    requests remain with the existing planner. Equal-span shape alternatives
+    are grouped rather than requiring every occurrence of a repeated shape.
+    """
+    if re.search(r'\b(?:and|or|with|where|whose|while)\b|[,;]', question, re.I):
+        return matches
+    groups = defaultdict(set)
+    for uri in shape_hits:
+        for label in shapes.get(uri, {}).get('labels', []):
+            if 'shacl shape' not in label.casefold():
+                for span in _schema_term_spans(question, label):
+                    groups[span].add(uri)
+    spans = sorted(span for span in groups if not any(
+        a <= span[0] and span[1] <= b and (a,b) != span for a,b in groups))
+    if len(spans) < 2:
+        return matches
+    compatible = []
+    for candidate in matches:
+        nodes = registry.get(candidate['id'], {}).get('node_uris', [])
+        if not nodes:
+            continue
+        # The property owner must itself be explicitly mentioned; all other
+        # mentions must occur somewhere on this same verified path.
+        if all(set(nodes) & groups[span] for span in spans):
+            compatible.append(candidate)
+    return compatible if len(compatible) == 1 else matches
+
+
 def focus_unambiguous_property_candidates(question, candidates, registry,
-                                          shape_hits, property_hits):
+                                          shape_hits, property_hits, *, shapes=None):
     """Narrow a pure property-value request to its verified direct owner.
 
     Only focus when SHACL establishes exactly one direct property candidate
@@ -687,6 +734,9 @@ def focus_unambiguous_property_candidates(question, candidates, registry,
         and (c.get('property_name') or '').casefold() == name
         and (registry.get(c['id'], {}).get('node_uris') or [None])[-1] in shape_hits
     ]
+    if shapes is not None and len(matches) > 1:
+        matches = _hierarchical_property_matches(
+            question, matches, registry, shapes, shape_hits)
     if len(matches) != 1:
         return candidates, None
     prop = matches[0]
@@ -754,7 +804,7 @@ def _path_parts(path):
 def run_one(index, question, *, method='expanded', dry_run=False,
             model='qwen2.5-coder:7b', endpoint='http://127.0.0.1:11434',
             embedding_model='nomic-embed-text:latest', top_shapes=8,
-            top_properties=8, max_candidates=128, max_depth=6):
+            top_properties=8, max_candidates=128, max_depth=6, ablate_owner_presentation=False):
     record={'question':question,'domain':index.domain,'model':model,'retrieval_method':method}
     # Phase-1 contract: at least one explicit SHACL concept label must appear.
     # Property-only anchors cannot establish a requested result concept.
@@ -794,7 +844,8 @@ def run_one(index, question, *, method='expanded', dry_run=False,
             top_properties=top_properties,max_candidates=max_candidates,max_depth=max_depth)
         all_candidates=qualified['prompt']['candidates']
         candidates, candidate_focus = focus_unambiguous_property_candidates(
-            question, all_candidates, qualified['registry'], shape_hits, property_hits)
+            question, all_candidates, qualified['registry'], shape_hits, property_hits,
+            shapes=index.shapes)
         topology_candidates=[{**c,'node_uris':qualified['registry'].get(c['id'],{}).get('node_uris',[])}
                              for c in candidates]
         prompt={**qualified['prompt'],'candidates':candidates}
@@ -803,6 +854,10 @@ def run_one(index, question, *, method='expanded', dry_run=False,
             'result_candidate_count':sum(c['kind']=='result' for c in candidates),
             'property_candidate_count':sum(c['kind']=='property' for c in candidates),
             'candidate_paths':candidates,'system_prompt':SYSTEM_PROMPT,'user_prompt':prompt})
+        if ablate_owner_presentation:
+            prompt=ablate_prompt(prompt)
+            record['user_prompt']=prompt
+        record['owner_presentation_ablated']=ablate_owner_presentation
         if dry_run:
             record['status']='dry_run'
             return record
