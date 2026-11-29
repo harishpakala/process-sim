@@ -207,6 +207,9 @@ async function exploreKnowledge() {
 }
 type TraceNode = {id:string;label:string;subtitle:string;kind:'function'|'asset'|'signal'|'run'|'observations';x:number;y:number;source?:GraphNode}
 type TraceLink = {source:string;target:string;label:string;virtual:boolean}
+const publicationView = ref(false)
+const publicationLight = ref(true)
+watch(graph, () => { publicationView.value = false })
 const traceSelection = ref('')
 const traceLinkSelection = ref('')
 const traceZoom = ref(1)
@@ -464,18 +467,39 @@ const experimentalChart = computed(() => {
    <template v-if="r01">
     <template v-if="selectedReasoningTab==='overview'">
      <section ref="traceCardAnchor" class="reasoning-card trace-card" aria-label="Interactive engineering traceability">
-      <div class="trace-heading"><div><h4>Engineering traceability</h4><p class="subdued">Select a node to inspect its evidence. Drag the canvas to pan.</p></div>
+      <div class="trace-heading"><div><h4>Engineering traceability</h4><p v-if="!publicationView" class="subdued">Select a node to inspect its evidence. Drag the canvas to pan.</p></div>
        <div class="trace-controls">
+        <button type="button" class="secondary" :aria-pressed="publicationView" @click="publicationView=!publicationView">{{publicationView ? 'Interactive view' : 'Publication view'}}</button>
+        <label v-if="publicationView"><input type="checkbox" v-model="publicationLight"/> White background</label>
+        <template v-if="!publicationView">
         <label for="trace-path-filter">VTKG reasoning paths</label>
         <select id="trace-path-filter" v-model="traceOperator"><option value="all">All associations</option><option value="R01">R01 · Observations</option><option value="R02">R02 · Reverse trace</option><option value="R03">R03 · Cross-domain</option><option value="R04">R04 · Recorded event</option><option value="R05">R05 · Combined</option></select>
         <button type="button" class="secondary" aria-label="Zoom out" @click="traceZoom=Math.max(.6,traceZoom-.2)">−</button>
         <button type="button" class="secondary" aria-label="Zoom in" @click="traceZoom=Math.min(2,traceZoom+.2)">+</button>
         <button type="button" class="secondary" @click="traceReset">Reset</button>
+        </template>
        </div>
       </div>
-      <p v-if="traceOperator==='R05'" class="subdued" role="status">R05 combined view: engineering associations and run-to-signal observations. Exact-target recorded-command evidence is described in the reasoning panel, but is not drawn as a node here.</p>
-      <p v-else-if="traceOperator==='R04'" class="subdued" role="status">R04 temporal view: run and observation associations. Recorded commands are summarized separately, not drawn as graph nodes.</p>
-      <div class="trace-layout">
+      <p v-if="!publicationView && traceOperator==='R05'" class="subdued" role="status">R05 combined view: engineering associations and run-to-signal observations. Exact-target recorded-command evidence is described in the reasoning panel, but is not drawn as a node here.</p>
+      <p v-else-if="!publicationView && traceOperator==='R04'" class="subdued" role="status">R04 temporal view: run and observation associations. Recorded commands are summarized separately, not drawn as graph nodes.</p>
+      <div v-if="publicationView" class="publication-figure" :class="{'publication-light':publicationLight}">
+       <svg :viewBox="`0 20 ${Math.max(700,...traceGraph.nodes.map(n=>n.x+110))} 450`" role="img" aria-label="Query-scoped engineering and historian associations">
+        <g v-for="(link,index) in traceGraph.links" :key="index">
+         <template v-if="traceGraph.nodes.find(n=>n.id===link.source) && traceGraph.nodes.find(n=>n.id===link.target)">
+          <line :x1="traceGraph.nodes.find(n=>n.id===link.source)!.x" :y1="traceGraph.nodes.find(n=>n.id===link.source)!.y" :x2="traceGraph.nodes.find(n=>n.id===link.target)!.x" :y2="traceGraph.nodes.find(n=>n.id===link.target)!.y" class="trace-edge"/>
+          <text :x="(traceGraph.nodes.find(n=>n.id===link.source)!.x+traceGraph.nodes.find(n=>n.id===link.target)!.x)/2+7" :y="(traceGraph.nodes.find(n=>n.id===link.source)!.y+traceGraph.nodes.find(n=>n.id===link.target)!.y)/2-5" class="trace-edge-label">{{link.label}}</text>
+         </template>
+        </g>
+        <g v-for="node in traceGraph.nodes" :key="node.id" :transform="`translate(${node.x} ${node.y})`">
+         <rect x="-98" y="-28" width="196" height="56" rx="8" :class="['trace-node-box','trace-'+node.kind]"/>
+         <text text-anchor="middle" y="-5" class="trace-node-label">{{node.label}}</text>
+         <text text-anchor="middle" y="13" class="trace-node-subtitle">{{node.subtitle}}</text>
+        </g>
+       </svg>
+       <div class="publication-query"><strong>Historian query:</strong> {{generatedQuestion()}}</div>
+       <p class="publication-note">Dashed lines: query-scoped associations, not direct source RDF triples. Physical sensor identity: NOT_VERIFIED.</p>
+      </div>
+      <div v-else class="trace-layout">
        <div class="trace-canvas">
         <svg viewBox="0 0 700 510" role="group" aria-label="Interactive semantic association diagram" @pointerdown="tracePointerDown" @pointermove="tracePointerMove" @pointerup="tracePointerUp" @pointercancel="tracePointerUp">
          <g :transform="`translate(${350+tracePan.x} ${255+tracePan.y}) scale(${traceZoom}) translate(-350 -255)`">
@@ -516,8 +540,8 @@ const experimentalChart = computed(() => {
         <template v-else><h5>Inspect an entity</h5><p class="subdued">Choose a node or a connecting line to learn what it means, where its evidence comes from, and what it does not prove.</p></template>
        </aside>
       </div>
-      <div class="trace-legend"><strong>Click a line to explain its meaning.</strong><span>● Engineering function</span><span>● Shared asset</span><span>● Operational signal</span><span>— Virtual reasoning association</span></div>
-      <p class="subdued">The lines summarize query-scoped reasoning associations, not direct source RDF triples. Source paths are available in the inspector. Physical sensor identity is NOT_VERIFIED.</p>
+      <div v-if="!publicationView" class="trace-legend"><strong>Click a line to explain its meaning.</strong><span>● Engineering function</span><span>● Shared asset</span><span>● Operational signal</span><span>— Virtual reasoning association</span></div>
+      <p v-if="!publicationView" class="subdued">The lines summarize query-scoped reasoning associations, not direct source RDF triples. Source paths are available in the inspector. Physical sensor identity is NOT_VERIFIED.</p>
      </section>
      <section class="reasoning-card" aria-label="Recorded command and temporal comparison">
       <h4>Recorded command · temporal comparison</h4>
@@ -711,4 +735,15 @@ const experimentalChart = computed(() => {
 @media(max-width:760px) { .bridge-steps { flex-direction:column; } .bridge-arrow { transform:rotate(90deg); } .bridge-source-status { grid-template-columns:1fr; } }
 .explore-knowledge-action { margin:18px 0; padding:16px; border:1px solid #4b667c; border-radius:12px; display:flex; flex-wrap:wrap; align-items:center; gap:12px; }
 .explore-knowledge-action p { flex-basis:100%; margin:0; }
+.publication-figure { max-width:760px; margin:12px auto 0; padding:12px; background:#0c192a; color:#eaf4ff; border:1px solid #334a62; border-radius:8px; }
+.publication-figure svg { display:block; width:100%; height:auto; }
+.publication-query { font-size:14px; line-height:1.5; overflow-wrap:anywhere; border-top:1px solid #94a3b8; padding-top:10px; }
+.publication-note { font-size:11px; margin:8px 0 0; line-height:1.4; }
+.publication-light { background:#fff; color:#172334; border-color:#cbd5e1; }
+.publication-light .trace-node-box { fill:#e6eff8; stroke:#527397; }
+.publication-light .trace-asset { fill:#eeeaf7; stroke:#786a9a; }
+.publication-light .trace-signal { fill:#d9f1e9; stroke:#287d69; }
+.publication-light .trace-run,.publication-light .trace-observations { fill:#edf1f5; stroke:#64748b; }
+.publication-light .trace-node-label,.publication-light .trace-node-subtitle,.publication-light .trace-edge-label { fill:#172334; }
+.publication-light .trace-edge { stroke:#526579; }
 </style>
