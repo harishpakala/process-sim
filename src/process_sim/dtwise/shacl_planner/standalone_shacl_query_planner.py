@@ -299,7 +299,7 @@ def _explicit_shacl_comparisons(question, candidates):
                     if c.get('kind') == 'property' and c.get('property_name')})
     comparisons = []
     op_pattern = '|'.join(re.escape(op) for op in sorted(operators, key=len, reverse=True))
-    literal = r'[A-Za-z0-9_][\w.-]*'
+    literal = r'[A-Za-z0-9_][\w.#-]*' #literal = r'[A-Za-z0-9_][\w.-]*'
     for name in names:
         pattern = (r'(?<!\w)' + re.escape(name) + r'(?!\w)\s*'
                    + r'(?P<op>' + op_pattern + r')\s+'
