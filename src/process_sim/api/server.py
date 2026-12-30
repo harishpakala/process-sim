@@ -380,18 +380,23 @@ class Handler(BaseHTTPRequestHandler):
                 if not 0 < length <= 16_384:
                     raise ValueError("Invalid request size")
                 payload = json.loads(self.rfile.read(length))
-                if not isinstance(payload, dict) or set(payload) != {
-                        "expected_version", "evidence_complete",
-                        "identity_normalized", "applicability_confirmed"}:
+                required = {"expected_version", "evidence_complete",
+                            "identity_normalized", "applicability_confirmed"}
+                if (not isinstance(payload, dict) or not required <= payload.keys()
+                        or not payload.keys() <= required | {"expected_evidence_context_id"}):
                     raise ValueError("Invalid qualification context request")
                 expected_version = payload.pop("expected_version")
+                expected_evidence = payload.pop("expected_evidence_context_id", None)
+                if expected_evidence is not None and not isinstance(expected_evidence, str):
+                    raise ValueError("Invalid evidence context identifier")
                 result = self.governance.update_qualification_context(
-                    payload, expected_version=expected_version)
+                    payload, expected_version=expected_version,
+                    expected_evidence_context_id=expected_evidence)
                 self.send_json(200, result)
             except ValueError as exc:
                 self.send_json(422, {"error": str(exc)})
             except Exception:
-                self.send_json(503, {"error": "Qualification context was not updated; inspect backend logs"})
+                self.send_json(503, {"error": "Evidence update or reassessment unconfirmed; refresh context and inspect backend logs"})
             return
         if urlsplit(self.path).path == "/api/governance/change":
             if self.governance is None:
@@ -797,6 +802,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(payload)))
+        if urlsplit(self.path).path.startswith("/api/governance/"):
+            self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(payload)
 

@@ -49,7 +49,10 @@ class AASGovernance:
         self._blocked = False
 
     def _recover(self):
-        """Recover only a coherent, currently qualified persisted snapshot.
+        """Recover a coherent, previously committed snapshot.
+
+        Current qualification is evaluated separately: evidence withdrawal does
+        not retroactively revoke a confirmed commit or authorize a new one.
 
         Caller must ensure exclusive ownership and no outstanding remote update.
         No write or version increment is performed.
@@ -64,16 +67,8 @@ class AASGovernance:
         if set(parts) != set(expected) or any(
             rdf11_triples(parts[key]) != rdf11_triples(expected[key]) for key in expected):
             raise ValueError("Persisted native/RDF coherence failure")
-        graph = self._lift(documents)
-        evidence = self._evidence(graph, graph)
-        outcomes = [self._manager._evaluate(graph, entry, ttl,
-                    set(evidence.get("evidence_complete", ())),
-                    evidence.get("identity_normalized", False),
-                    evidence.get("applicability_confirmed", False))
-                    for entry, ttl in self._manager._contracts.values()]
-        values = {outcome["verdict"] for outcome in outcomes}
-        if "V" not in values or not values <= {"V", "NA"}:
-            raise ValueError("Recovered state not qualified")
+        if version <= 0:
+            raise ValueError("No confirmed committed snapshot to recover")
         self._documents = deepcopy(documents)
         self._version = version
         self._blocked = False
@@ -95,36 +90,55 @@ class AASGovernance:
     def _evidence(self, current, candidate):
         return self._provider(current, candidate) if self._provider else {}
 
-    def qualification_context(self):
-        """Expose current operator-supplied qualification inputs read-only.
+    def _normalize_evidence(self, flags):
+        scopes = flags.get("evidence_complete", ())
+        if not isinstance(scopes, (list, tuple, set)) or any(
+                not isinstance(scope, str) for scope in scopes):
+            raise ValueError("Invalid completeness attestation")
+        identity = flags.get("identity_normalized", False)
+        applicability = flags.get("applicability_confirmed", False)
+        if type(identity) is not bool or type(applicability) is not bool:
+            raise ValueError("Invalid qualification attestation")
+        return {"evidence_complete": sorted(set(scopes)),
+                "identity_normalized": identity,
+                "applicability_confirmed": applicability}
 
-        These attestations are not independently authenticated or verified by
-        the governance service; the UI must present them with that limitation.
+    @staticmethod
+    def _evidence_context_id(flags):
+        # A content fingerprint, not a monotonically increasing revision or proof
+        # of evidence authority. Restoring identical evidence restores its ID.
+        return hashlib.sha256(json.dumps(flags, sort_keys=True,
+                                        separators=(",", ":")).encode("utf-8")).hexdigest()
+
+    def _qualification_response(self, version, flags, *, trigger):
+        evaluation = self._manager.qualify_committed(
+            expected_version=version, **flags)
+        return {
+            "version": version,
+            "available_scopes": sorted({a.template_id for a in self._adapters.values()}),
+            **flags,
+            "evidence_context_id": self._evidence_context_id(flags),
+            "source": "server_operator_attestation",
+            "qualification": {**evaluation, "trigger": trigger},
+        }
+
+    def qualification_context(self):
+        """Expose current attestations and freshly qualified committed information.
+
+        Never replay a historical admission verdict as the current qualification.
+        External evidence changes are observed at read time; no background watcher.
+        Attestations are not independently authenticated or verified.
         """
         with self._lock:
             graph, version = self._manager.store.snapshot()
             if self._blocked or version != self._version:
                 raise RuntimeError("Native state requires reconciliation")
-            flags = self._evidence(graph, graph)
-            scopes = flags.get("evidence_complete", ())
-            if not isinstance(scopes, (list, tuple, set)) or any(
-                    not isinstance(scope, str) for scope in scopes):
-                raise ValueError("Invalid completeness attestation")
-            identity = flags.get("identity_normalized", False)
-            applicability = flags.get("applicability_confirmed", False)
-            if type(identity) is not bool or type(applicability) is not bool:
-                raise ValueError("Invalid qualification attestation")
-            return {
-                "version": version,
-                "available_scopes": sorted(adapter.template_id for adapter in self._adapters.values()),
-                "evidence_complete": sorted(set(scopes)),
-                "identity_normalized": identity,
-                "applicability_confirmed": applicability,
-                "source": "server_operator_attestation",
-            }
+            flags = self._normalize_evidence(self._evidence(graph, graph))
+            return self._qualification_response(version, flags, trigger="context_read")
 
-    def update_qualification_context(self, payload, *, expected_version):
-        """Update operator-supplied attestations without changing the AAS graph."""
+    def update_qualification_context(self, payload, *, expected_version,
+                                     expected_evidence_context_id=None):
+        """Update evidence and synchronously reassess, without modifying AAS/RDF."""
         with self._lock:
             graph, version = self._manager.store.snapshot()
             if self._blocked or version != self._version:
@@ -150,13 +164,17 @@ class AASGovernance:
                 "identity_normalized": payload["identity_normalized"],
                 "applicability_confirmed": payload["applicability_confirmed"],
             }
+            if expected_evidence_context_id is not None:
+                current_flags = self._normalize_evidence(self._evidence(graph, graph))
+                if expected_evidence_context_id != self._evidence_context_id(current_flags):
+                    raise ValueError("Stale evidence context; refresh before saving attestations")
             self._provider.update(updated)
-            return {
-                "version": version,
-                "available_scopes": sorted(allowed),
-                **updated,
-                "source": "server_operator_attestation",
-            }
+            # Read back the evidence to avoid reporting a successful update
+            # if the provider did not persist the requested context.
+            actual = self._normalize_evidence(self._evidence(graph, graph))
+            if actual != updated:
+                raise RuntimeError("Evidence update not confirmed; refresh context")
+            return self._qualification_response(version, actual, trigger="evidence_update")
 
     def template_snapshot(self):
         """Return copies of the registered AAS templates for UI field guidance."""

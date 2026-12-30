@@ -231,11 +231,13 @@ def test_ic12_restart_recovery(service, monkeypatch, case):
     def restart():
         return AASGovernance(coordinator._manager, registrations, coordinator._policies,
                              evidence_provider=coordinator._provider, recover=True)
-    if case == "valid":
+    if case in ("valid", "evidence"):
         recovered = restart()
         actual, rdf, v = recovered.snapshot()
         assert actual == documents and set(rdf) == set(graph) and v == version
         assert actual != dict((doc["id"], doc) for doc, _ in registrations)
+        assert recovered.qualification_context()["qualification"]["verdict"] == (
+            "V" if case == "valid" else "U")
     else:
         with pytest.raises(ValueError):
             restart()
@@ -305,7 +307,8 @@ def test_ic12_qualification_context_reports_server_attestations(service):
 
 def test_ic12_qualification_context_update_is_version_guarded(service):
     coordinator, _ = service
-    stored = {}
+    stored = coordinator._provider(None, None).copy()
+    coordinator._provider = lambda old, new: stored.copy()
     coordinator._provider.update = lambda flags: stored.update(flags)
     context = coordinator.qualification_context()
     proposed = {
@@ -320,6 +323,7 @@ def test_ic12_qualification_context_update_is_version_guarded(service):
     assert updated["identity_normalized"] is False
     assert updated["applicability_confirmed"] is True
     assert updated["version"] == context["version"]
+    assert updated["qualification"]["verdict"] == "U"
     with pytest.raises(ValueError, match="Stale"):
         coordinator.update_qualification_context(proposed, expected_version=-1)
     with pytest.raises(ValueError, match="registered"):
@@ -327,3 +331,57 @@ def test_ic12_qualification_context_update_is_version_guarded(service):
             {**proposed, "evidence_complete": ["urn:unregistered:template"]},
             expected_version=context["version"])
 
+
+
+def test_ic15_tep_native_evidence_reassessment(service, monkeypatch):
+    """Real TEP NEXUS native AAS lifting; in-memory repository, no new submission."""
+    from copy import deepcopy
+    from rdflib import Graph
+    from pyshacl import validate
+
+    coordinator, _ = service
+    stored = coordinator._provider(None, None).copy()
+    coordinator._provider = lambda old, new: deepcopy(stored)
+    coordinator._provider.update = lambda flags: stored.update(deepcopy(flags))
+    before = coordinator.snapshot()
+    history = deepcopy(coordinator._manager.history)
+    original = coordinator.qualification_context()
+    assert original["qualification"]["verdict"] == "V"
+    initial_instances = original["qualification"]["contracts"][0]["instances"]
+    assert len(initial_instances) == 38 and {r["verdict"] for r in initial_instances} == {"V"}
+    product_scope = next(a.template_id for a in coordinator._adapters.values()
+                         if a.domain == "productcatalog")
+    flags = {k: deepcopy(original[k]) for k in (
+        "evidence_complete", "identity_normalized", "applicability_confirmed")}
+    reduced = deepcopy(flags)
+    reduced["evidence_complete"].remove(product_scope)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Evidence-only event must not submit or commit information")
+    monkeypatch.setattr(coordinator._manager, "submit", forbidden)
+    monkeypatch.setattr(coordinator._manager.store, "compare_and_commit", forbidden)
+    changed = coordinator.update_qualification_context(
+        reduced, expected_version=before[2],
+        expected_evidence_context_id=original["evidence_context_id"])
+    assert changed["qualification"]["verdict"] == "U"
+    assert coordinator.qualification_context()["qualification"]["verdict"] == "U"
+    assert changed["qualification"]["contracts"][0]["id"] == "SC_01"
+    assert changed["qualification"]["contracts"][0]["instances"] == [
+        {**r, "verdict": "U"} for r in initial_instances]
+    assert changed["version"] == before[2]
+    middle_docs, middle_graph, middle_version = coordinator.snapshot()
+    assert middle_docs == before[0] and set(middle_graph) == set(before[1])
+    assert middle_version == before[2] and coordinator._manager.history == history
+    restored = coordinator.update_qualification_context(
+        flags, expected_version=before[2],
+        expected_evidence_context_id=changed["evidence_context_id"])
+    assert restored["qualification"]["verdict"] == "V"
+    assert restored["qualification"]["contracts"][0]["instances"] == initial_instances
+    assert restored["version"] == before[2]
+    docs, graph, version = coordinator.snapshot()
+    assert docs == before[0] and set(graph) == set(before[1]) and version == before[2]
+    assert coordinator._manager.history == history
+    _, ttl = next(iter(coordinator._manager._contracts.values()))
+    conforms, _, _ = validate(graph, shacl_graph=Graph().parse(data=ttl, format="turtle"),
+                             inference="none", advanced=False, abort_on_first=False)
+    assert conforms

@@ -27,6 +27,24 @@ type QualificationContext = {
   identity_normalized: boolean
   applicability_confirmed: boolean
   source: string
+  evidence_context_id: string
+  qualification: {
+    version: number
+    verdict: 'V' | 'F' | 'U' | 'NA'
+    reason: string
+    mode: 'full'
+    trigger: 'context_read' | 'evidence_update'
+    contracts: {
+      id: string
+      verdict: 'V' | 'F' | 'U' | 'NA'
+      reason: string
+      instances: { focus: string; verdict: 'V' | 'F' | 'U' }[]
+    }[]
+  }
+}
+
+function verdictLabel(verdict: string) {
+  return ({ V: 'Validated', F: 'Invalid', U: 'Indeterminate', NA: 'Not applicable' } as Record<string, string>)[verdict] || 'Unavailable'
 }
 
 const documents = ref<AasDocument[]>([])
@@ -158,11 +176,11 @@ async function readJson(response: Response) {
 async function load() {
   const [stateResponse, contextResponse] = await Promise.all([
     fetch('/api/governance/state'),
-    fetch('/api/governance/context')
+    fetch('/api/governance/context', { cache: 'no-store' })
   ])
   const [state, context] = await Promise.all([readJson(stateResponse), readJson(contextResponse)])
   if (!Array.isArray(state.documents)) throw new Error('Governance state returned no document list')
-  if (context.version !== state.version) throw new Error('Repository changed while qualification context was being read. Refresh to obtain a consistent snapshot.')
+  if (context.version !== state.version || context.qualification?.version !== state.version) throw new Error('Repository changed while qualification context was being read. Refresh to obtain a consistent snapshot.')
   documents.value = state.documents
   version.value = state.version
   qualification.value = context
@@ -203,22 +221,28 @@ async function saveEvidence() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         expected_version: version.value,
+        expected_evidence_context_id: qualification.value.evidence_context_id,
         evidence_complete: draftEvidenceComplete.value,
         identity_normalized: draftIdentityNormalized.value,
         applicability_confirmed: draftApplicabilityConfirmed.value
       })
     })
     const updated = await readJson(response) as QualificationContext
+    if (updated.version !== version.value || updated.qualification?.version !== version.value) {
+      throw new Error('Repository changed while evidence was being updated. Refresh to obtain a consistent snapshot.')
+    }
     qualification.value = updated
     draftEvidenceComplete.value = [...updated.evidence_complete]
     draftIdentityNormalized.value = updated.identity_normalized
     draftApplicabilityConfirmed.value = updated.applicability_confirmed
-    evidenceMessage.value = 'Attestations saved. They will be used in subsequent qualification evaluations.'
+    evidenceMessage.value = 'Attestations saved. Committed information reassessed without changing its repository version.'
   } catch (e) {
     evidenceMessage.value = ''
-    error.value = e instanceof Error ? e.message : String(e)
+    const message = e instanceof Error ? e.message : String(e)
     // Reload to avoid leaving a stale editable draft after a failed or uncertain response.
+    qualification.value = null
     await refresh()
+    error.value = error.value ? message + ' ' + error.value : message
   } finally {
     evidenceSaving.value = false
   }
@@ -343,7 +367,24 @@ onMounted(refresh)
     <button class="secondary" :disabled="busy || evidenceSaving" @click="refresh">Discard changes</button>
    </div>
    <p v-if="evidenceMessage" class="context-note state-yes" role="status">{{ evidenceMessage }}</p>
-   <p v-else class="context-footnote">Qualification context is unavailable. Refresh the governance state before submitting a change.</p>
+   <p v-else-if="!qualification" class="context-footnote">Qualification context is unavailable. Refresh the governance state before submitting a change.</p>
+   <div v-if="qualification && !busy && !evidenceSaving" class="context-item" aria-live="polite">
+    <strong>Committed information qualification</strong>
+    <div>{{ verdictLabel(qualification.qualification.verdict) }} ({{ qualification.qualification.verdict }})</div>
+    <p class="context-note">Repository version {{ qualification.version }} · Evidence context {{ qualification.evidence_context_id.slice(0, 12) }}</p>
+    <div v-for="contract in qualification.qualification.contracts" :key="contract.id">
+     <strong>{{ contract.id }}</strong> · {{ verdictLabel(contract.verdict) }}
+     <p class="context-note">{{ contract.reason }}</p>
+     <details v-if="contract.instances.length">
+      <summary>{{ contract.instances.length }} selected instance(s)</summary>
+      <ul class="context-note">
+       <li v-for="instance in contract.instances" :key="instance.focus">{{ instance.focus }} · {{ verdictLabel(instance.verdict) }}</li>
+      </ul>
+     </details>
+    </div>
+    <p class="context-note">Last checked with the displayed evidence; refresh to observe external evidence changes. This is not a new admission decision.</p>
+   </div>
+   <p v-else-if="busy || evidenceSaving" class="context-note">Reassessing or refreshing current qualification…</p>
    <p class="context-footnote">These values are operator-supplied attestations read from the configured server-side evidence source. The interface does not authenticate their truth or provenance.</p>
   </section>
 

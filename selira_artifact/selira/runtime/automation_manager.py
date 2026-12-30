@@ -148,6 +148,56 @@ class MultiContractAutomationManager:
         return finish(Verdict.V if conforms else Verdict.F,
                       "Integrity satisfied" if conforms else "Integrity violated")
 
+    def _evaluate_contracts(self, graph, evidence_complete, identity, applicability):
+        """Use the same full qualification engine for admission and reassessment."""
+        evidence = set(evidence_complete)
+        outcomes = {}
+        for key, (entry, ttl) in self._contracts.items():
+            try:
+                outcomes[key] = self._evaluate(graph, entry, ttl, evidence, identity, applicability)
+            except Exception as exc:
+                outcomes[key] = {"id": entry["id"], "verdict": "U",
+                                 "reason": f"Validation error: {exc}"}
+        return outcomes
+
+    def qualify_committed(self, *, expected_version, evidence_complete=(),
+                          identity_normalized=False, applicability_confirmed=False):
+        """Fully qualify the admitted snapshot without admission or persistence.
+
+        The caller owns the evidence context and serializes evidence/graph changes.
+        No cached admission verdict or logical selective result is reused.
+        """
+        with self._lock:
+            graph, version = self.store.snapshot()
+            if type(expected_version) is not int or expected_version != version or version <= 0:
+                raise ValueError("No matching committed repository version")
+            outcomes = self._evaluate_contracts(
+                graph, evidence_complete, identity_normalized, applicability_confirmed)
+            # Expose selected-instance verdicts as well as contract aggregates.
+            # On unresolved qualification, do not infer valid instances from an
+            # empty diagnostic set. For justified outcomes, the evaluator has
+            # already checked exact reference/SHACL violation-set equality.
+            for key, result in outcomes.items():
+                entry, _ = self._contracts[key]
+                focus = sorted({str(n) for n in graph.subjects(
+                    URIRef(entry["focus_predicate"]), None)})
+                violations = set(result.get("violations", ()))
+                justified = result["verdict"] in ("V", "F") and result.get("equivalent") is True
+                result["instances"] = [
+                    {"focus": node, "verdict": ("F" if node in violations else "V")
+                     if justified else "U"} for node in focus]
+            values = {r["verdict"] for r in outcomes.values()}
+            if "F" in values:
+                verdict, reason = "F", "At least one contract violated"
+            elif "U" in values:
+                verdict, reason = "U", "At least one contract unresolved"
+            elif values == {"NA"}:
+                verdict, reason = "NA", "All contract populations empty"
+            else:
+                verdict, reason = "V", "Committed snapshot qualified"
+            return {"version": version, "verdict": verdict, "reason": reason,
+                    "contracts": list(outcomes.values()), "mode": "full"}
+
     def submit(self, candidate, *, expected_version, evidence_complete=(),
                identity_normalized=False, applicability_confirmed=False,
                coverage_attested=False, policy_unchanged=False, authority_unchanged=False,
@@ -172,14 +222,8 @@ class MultiContractAutomationManager:
             if version != expected_version:
                 verdict, reason = Verdict.U, "Stale snapshot version"
             else:
-                evidence = set(evidence_complete)
-                for key, (entry, ttl) in self._contracts.items():
-                    try:
-                        outcomes[key] = self._evaluate(proposed, entry, ttl, evidence,
-                                                       identity_normalized, applicability_confirmed)
-                    except Exception as exc:
-                        outcomes[key] = {"id": entry["id"], "verdict": "U",
-                                         "reason": f"Validation error: {exc}"}
+                outcomes = self._evaluate_contracts(
+                    proposed, evidence_complete, identity_normalized, applicability_confirmed)
                 values = {r["verdict"] for r in outcomes.values()}
                 if version > 0 and "U" not in values:
                     try:

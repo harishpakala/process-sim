@@ -80,9 +80,34 @@ def test_ic12_live_adoption(tmp_path):
     assert build_service(endpoint, journal, mode="reconcile", evidence_file=evidence,
                          remote_quiescent=True) == {"status": "COMMITTED"}
     app = build_service(endpoint, journal, mode="recover", evidence_file=evidence)
+    # IC15: evidence-only update through the real file-backed provider and
+    # GraphDB-backed operational service. The commit token must also stay fixed.
+    committed_before = store.native_snapshot()
     with TestClient(app) as client:
         assert client.get("/api/v1/health").json() == {"status": "ok", "version": 1}
+        context_path = "/api/v1/governance/context"
+        initial = client.get(context_path).json()
+        assert initial["qualification"]["verdict"] == "V"
+        full_flags = {k: initial[k] for k in ("evidence_complete", "identity_normalized",
+                                               "applicability_confirmed")}
+        product_scope = next(a.template_id for _, a in registrations if a.domain == "productcatalog")
+        reduced = {**full_flags, "evidence_complete": [
+            scope for scope in full_flags["evidence_complete"] if scope != product_scope]}
+        changed = client.post(context_path, json={**reduced, "expected_version": 1,
+                              "expected_evidence_context_id": initial["evidence_context_id"]})
+        assert changed.status_code == 200 and changed.json()["qualification"]["verdict"] == "U"
+        assert client.get(context_path).json()["qualification"]["verdict"] == "U"
+        middle = store.native_snapshot()
+        assert middle[0] == committed_before[0] and middle[2:] == committed_before[2:]
+        assert set(middle[1]) == set(committed_before[1])
+        assert all(rdf11_triples(middle[1][k]) == rdf11_triples(committed_before[1][k])
+                   for k in middle[1])
+        restored = client.post(context_path, json={**full_flags, "expected_version": 1,
+                               "expected_evidence_context_id": changed.json()["evidence_context_id"]})
+        assert restored.status_code == 200 and restored.json()["qualification"]["verdict"] == "V"
+        assert client.get(context_path).json()["qualification"]["verdict"] == "V"
     saved, actual, version, token = store.native_snapshot()
+    assert (version, token) == committed_before[2:]
     assert saved == docs and version == 1 and token
     assert all(rdf11_triples(actual[k]) == rdf11_triples(parts[k]) for k in parts)
     assert query('ASK { GRAPH <urn:selira:test:unrelated> { <urn:s> <urn:p> "sentinel" } }')["boolean"]

@@ -1,12 +1,13 @@
 """HTTP adapter for the existing versioned governance coordinator.
 
-Local, synchronous research service. Evidence is supplied by a server-side
-provider, never accepted as an attestation from the HTTP request.
+Local, synchronous research service for a trusted operator. Native changes
+use server-side evidence; the separate context endpoint updates a configured
+writable provider. These attestations are not independently authenticated.
 """
 from typing import Literal
 from .aas_messages import AASChangeRequest, AASChangeResponse
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field
 from rdflib import Graph, URIRef, Literal as RDFLiteral
 
@@ -46,6 +47,15 @@ class ChangeRequest(BaseModel):
     deletions: list[Triple] = Field(default_factory=list)
 
 
+class EvidenceUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    expected_version: int = Field(ge=0)
+    expected_evidence_context_id: str | None = None
+    evidence_complete: list[str]
+    identity_normalized: bool
+    applicability_confirmed: bool
+
+
 def create_app(manager=None, *, evidence_provider=None, aas_governance=None):
     """Inject a coordinator and optional trusted snapshot evidence provider.
 
@@ -60,6 +70,31 @@ def create_app(manager=None, *, evidence_provider=None, aas_governance=None):
     def health():
         return {"status": "ok", "version": (aas_governance.snapshot()[2]
                 if aas_governance is not None else manager.store.snapshot()[1])}
+
+    @app.get("/api/v1/governance/context")
+    def qualification_context(response: Response):
+        if aas_governance is None:
+            raise HTTPException(status_code=409, detail="Native AAS governance not configured")
+        response.headers["Cache-Control"] = "no-store"
+        try:
+            return aas_governance.qualification_context()
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail="Qualification context unavailable") from exc
+
+    @app.post("/api/v1/governance/context")
+    def update_qualification_context(change: EvidenceUpdate, response: Response):
+        if aas_governance is None:
+            raise HTTPException(status_code=409, detail="Native AAS governance not configured")
+        response.headers["Cache-Control"] = "no-store"
+        payload = change.model_dump(exclude={"expected_version", "expected_evidence_context_id"})
+        try:
+            return aas_governance.update_qualification_context(
+                payload, expected_version=change.expected_version,
+                expected_evidence_context_id=change.expected_evidence_context_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail="Evidence update or reassessment unconfirmed; refresh context") from exc
 
     @app.post("/api/v1/changes/aas", response_model=AASChangeResponse)
     def submit_aas(change: AASChangeRequest):
